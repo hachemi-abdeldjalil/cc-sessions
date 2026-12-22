@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claude Code sessions</title>
+<style>
+:root{--bg:#f6f5f2;--panel:#fff;--line:#e6e3dd;--text:#1f1e1c;--muted:#7a766f;--accent:#c4622d;--accent-bg:#fbeee6;--ok:#2f7d4f;--ok-bg:#e5f3ea;--sel:#f1ece4}
+@media (prefers-color-scheme:dark){:root{--bg:#1a1917;--panel:#232220;--line:#35332f;--text:#ecebe8;--muted:#9a968e;--accent:#e58a55;--accent-bg:#3a2a20;--ok:#6cc08f;--ok-bg:#1f3328;--sel:#2e2c29}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}
+header{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;padding:.7rem 1rem;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:15px;margin:0 .6rem 0 0}
+#q{flex:1;min-width:200px;padding:.45rem .7rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.chips{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.chips button{border:0;background:none;padding:.4rem .7rem;cursor:pointer}
+.chips button[aria-pressed=true]{background:var(--accent);color:#fff}
+select{padding:.4rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+label.tog{display:flex;gap:.3rem;align-items:center;color:var(--muted);cursor:pointer}
+main{flex:1;display:grid;grid-template-columns:300px 1fr;min-height:0}
+#list{overflow:auto;border-right:1px solid var(--line);background:var(--panel);margin:0;padding:.3rem;list-style:none}
+#list li button{width:100%;text-align:left;border:0;background:none;padding:.5rem .6rem;border-radius:8px;cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:0 .5rem}
+#list li button:hover{background:var(--sel)}
+#list li button[aria-current=true]{background:var(--accent-bg)}
+.pname{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta{color:var(--muted);font-size:12px}
+.badge{font-size:11px;padding:.05rem .45rem;border-radius:99px;background:var(--accent-bg);color:var(--accent);font-weight:600;white-space:nowrap;align-self:center}
+.badge.ok{background:var(--ok-bg);color:var(--ok)}
+#detail{overflow:auto;padding:1rem 1.4rem}
+.phead{display:flex;align-items:baseline;gap:.8rem;flex-wrap:wrap;margin-bottom:.8rem}
+.phead h2{margin:0;font-size:20px}
+.path{color:var(--muted);font-size:12px;font-family:ui-monospace,monospace}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:7px;padding:.25rem .6rem;cursor:pointer;font-size:12px;text-decoration:none;color:inherit}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.7rem .9rem;margin-bottom:.6rem}
+.card.done{opacity:.55}
+.row{display:flex;gap:.6rem;align-items:center}
+.row time{color:var(--accent);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.title{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ask{margin:.45rem 0 0;padding:.4rem .6rem;border-left:3px solid var(--accent);background:var(--accent-bg);border-radius:4px}
+.reply{margin:.45rem 0 0;white-space:pre-wrap;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.reply.open{display:block;color:var(--text)}
+.actions{display:flex;gap:.4rem;margin-top:.5rem}
+.more{width:100%;padding:.5rem}
+.empty{color:var(--muted);padding:2rem;text-align:center}
+mark{background:#ffe08a;color:#000;border-radius:2px}
+#toast{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:.4rem .9rem;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}
+@media (max-width:700px){main{grid-template-columns:1fr;grid-template-rows:40vh 1fr}#list{border-right:0;border-bottom:1px solid var(--line)}}
+</style></head>
+<body>
+<header>
+  <h1>Claude Code sessions</h1>
+  <input id="q" type="search" placeholder="Search projects, sessions, replies…  ( / )" aria-label="Search">
+  <div class="chips" role="group" aria-label="Period">
+    <button data-p="2">48h</button><button data-p="7">7 days</button><button data-p="30">30 days</button><button data-p="0">All</button>
+  </div>
+  <select id="sort" aria-label="Sort projects">
+    <option value="recent">Sort: most recent</option>
+    <option value="active">Sort: most active</option>
+    <option value="waiting">Sort: waiting on you</option>
+    <option value="name">Sort: name A–Z</option>
+  </select>
+  <label class="tog"><input type="checkbox" id="hideDone"> Hide done</label>
+  <a class="btn" href="claude://code/needs-input">Waiting list in Claude app</a>
+</header>
+<main>
+  <ul id="list" aria-label="Projects"></ul>
+  <section id="detail" aria-live="polite"></section>
+</main>
+<div id="toast" role="status"></div>
+<script>
+let DATA = __DATA__;
+const DAY = 864e5, ACTIVE = 2 * DAY;
+let now = Date.now();
+const opened = new Set();  // replies you expanded stay expanded across live updates
+const store = JSON.parse(localStorage.ccs || '{}');
+const st = Object.assign({period: '7', sort: 'recent', hideDone: false, sel: null}, store);
+const save = () => localStorage.ccs = JSON.stringify(st);
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const prep = () => { for (const p of DATA) for (const s of p.sessions) s.ms = s.mtime * 1000; };  // s.ask comes from cc_sessions.py
+prep();
+// Called by the CC Sessions menu bar app with fresh data, so its window stays live.
+window.update = d => { DATA = d; now = Date.now(); prep(); const y = $('#detail').scrollTop; renderList(); $('#detail').scrollTop = y; };
+
+function ago(ms) {
+  const m = (now - ms) / 6e4;
+  if (m < 60) return Math.max(1, m | 0) + 'm ago';
+  if (m < 1440) return (m / 60 | 0) + 'h ago';
+  if (m < 10080) return (m / 1440 | 0) + 'd ago';
+  return new Date(ms).toLocaleDateString(undefined, {day: 'numeric', month: 'short'});
+}
+const isDone = s => s.done;  // from cc_sessions.py, shared with the menu bar and the Claude pane
+const doneHandler = window.webkit?.messageHandlers?.done;  // only the menu bar app can save marks
+function setDone(s, on) { s.done = on; doneHandler.postMessage({id: s.id, key: s.key, on}); }
+const waiting = p => p.sessions.filter(s => s.ask && !isDone(s) && now - s.ms < 7 * DAY).length;
+const q = () => $('#q').value.trim().toLowerCase();
+const hit = (s, t) => !t || (s.title + '\n' + s.todo).toLowerCase().includes(t);
+function hl(text, t) {
+  const e = esc(text);
+  return t ? e.replace(new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[&<>"']/g, c => esc(c)), 'gi'), m => `<mark>${m}</mark>`) : e;
+}
+
+function visible() {
+  const t = q(), cut = +st.period ? now - st.period * DAY : 0;
+  let ps = DATA.filter(p => p.sessions[0].ms >= cut &&
+    (!t || p.path.toLowerCase().includes(t) || p.sessions.some(s => hit(s, t))) &&
+    (!st.hideDone || p.sessions.some(s => !isDone(s))));
+  const by = {
+    recent: (a, b) => b.sessions[0].ms - a.sessions[0].ms,
+    active: (a, b) => b.active - a.active || b.sessions[0].ms - a.sessions[0].ms,
+    waiting: (a, b) => waiting(b) - waiting(a) || b.sessions[0].ms - a.sessions[0].ms,
+    name: (a, b) => a.name.localeCompare(b.name),
+  };
+  return ps.sort(by[st.sort]);
+}
+
+function renderList() {
+  const ps = visible();
+  if (!ps.some(p => p.path === st.sel)) st.sel = ps[0] && ps[0].path;
+  $('#list').innerHTML = ps.map(p => {
+    const w = waiting(p);
+    return `<li><button data-path="${esc(p.path)}" aria-current="${p.path === st.sel}">
+      <span class="pname">${esc(p.name)}</span>
+      ${w ? `<span class="badge" title="Sessions where Claude asked you something">${w} waiting</span>` : p.active ? `<span class="badge ok">${p.active} active</span>` : '<span></span>'}
+      <span class="meta">${ago(p.sessions[0].ms)} · ${p.sessions.length} session${p.sessions.length > 1 ? 's' : ''}</span></button></li>`;
+  }).join('') || '<li class="empty">No project matches.</li>';
+  renderDetail();
+  save();
+}
+
+let showAll = false;
+function renderDetail() {
+  const p = DATA.find(p => p.path === st.sel), t = q();
+  if (!p) { $('#detail').innerHTML = '<p class="empty">Nothing to show.</p>'; return; }
+  let ss = p.sessions.filter(s => hit(s, t) && !(st.hideDone && isDone(s)));
+  // Every active session, never fewer than 3; the rest behind a button.
+  const n = Math.max(3, ss.filter(s => now - s.ms < ACTIVE).length);
+  const rest = showAll || t ? 0 : Math.max(0, ss.length - n);
+  if (rest) ss = ss.slice(0, n);
+  $('#detail').innerHTML = `<div class="phead"><h2>${esc(p.name)}</h2><span class="path">${esc(p.path)}</span>
+      <a class="btn" href="vscode://file${encodeURI(p.path)}">Open in VS Code</a>
+      <button class="btn" data-copy="${esc(p.path)}">Copy path</button></div>` +
+    ss.map(s => `<article class="card${isDone(s) ? ' done' : ''}">
+      <div class="row"><time title="${new Date(s.ms).toLocaleString()}">${ago(s.ms)}</time>
+        <span class="title" title="${esc(s.title)}">${hl(s.title, t)}</span>
+        ${isDone(s) ? '<span class="badge ok">done</span>' : s.ask ? '<span class="badge">waiting on you</span>' : now - s.ms < ACTIVE ? '<span class="badge ok">active</span>' : ''}</div>
+      ${s.ask && !isDone(s) ? `<p class="ask">${hl(s.ask, t)}</p>` : ''}
+      <p class="reply${opened.has(s.id) ? ' open' : ''}" data-id="${s.id}" title="Click to expand Claude's last message">${hl(s.todo || '(no reply yet)', t)}</p>
+      <div class="actions">
+        ${p.path.startsWith('SSH:') ? '' : `<a class="btn primary" href="claude://resume?session=${s.id}">Open in Claude Code</a>`}
+        <button class="btn" data-copy="cd ${esc(JSON.stringify(p.path))} && claude --resume ${s.id}">Copy resume command</button>
+        ${doneHandler ? `<button class="btn" data-done="${s.id}">${isDone(s) ? 'Undo done' : 'Mark done'}</button>` : ''}</div></article>`).join('') +
+    (rest ? `<button class="btn more" data-more>Show ${rest} older session${rest > 1 ? 's' : ''}</button>` : '');
+}
+
+function toast(m) { const e = $('#toast'); e.textContent = m; e.style.opacity = 1; setTimeout(() => e.style.opacity = 0, 1400); }
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button,.reply');
+  if (!b) return;
+  if (b.dataset.path) { st.sel = b.dataset.path; showAll = false; renderList(); $('#detail').scrollTop = 0; }
+  else if (b.dataset.p) { st.period = b.dataset.p; syncControls(); renderList(); }
+  else if (b.dataset.copy) { const h = window.webkit?.messageHandlers?.copy;  // inside the menu bar app
+    (h ? Promise.resolve(h.postMessage(b.dataset.copy)) : navigator.clipboard.writeText(b.dataset.copy)).then(() => toast('Copied')); }
+  else if (b.dataset.done) { const s = DATA.flatMap(p => p.sessions).find(s => s.id === b.dataset.done); setDone(s, !s.done); renderList(); }
+  else if ('more' in b.dataset) { showAll = true; renderDetail(); }
+  else if (b.classList.contains('reply')) { b.classList.toggle('open') ? opened.add(b.dataset.id) : opened.delete(b.dataset.id); }
+});
+$('#q').addEventListener('input', renderList);
+$('#sort').addEventListener('change', e => { st.sort = e.target.value; renderList(); });
+$('#hideDone').addEventListener('change', e => { st.hideDone = e.target.checked; renderList(); });
+document.addEventListener('keydown', e => {
+  if (e.key === '/' && document.activeElement !== $('#q')) { e.preventDefault(); $('#q').focus(); }
+  else if (e.key === 'Escape') { $('#q').value = ''; $('#q').blur(); renderList(); }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && document.activeElement.tagName !== 'SELECT') {
+    const ps = visible(), i = ps.findIndex(p => p.path === st.sel) + (e.key === 'ArrowDown' ? 1 : -1);
+    if (ps[i]) { e.preventDefault(); st.sel = ps[i].path; showAll = false; renderList();
+      document.querySelector('#list [aria-current=true]').scrollIntoView({block: 'nearest'}); }
+  }
+});
+function syncControls() {
+  document.querySelectorAll('.chips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === st.period));
+  $('#sort').value = st.sort; $('#hideDone').checked = st.hideDone;
+}
+// Marks used to live in this page only: hand them to the shared file once.
+if (st.done && doneHandler) {
+  for (const p of DATA) for (const s of p.sessions) if (st.done[s.id] && !s.done) setDone(s, true);
+  delete st.done;
+}
+syncControls(); renderList();
+</script>
+</body></html>

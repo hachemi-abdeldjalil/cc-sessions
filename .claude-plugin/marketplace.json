@@ -1,0 +1,5 @@
+{
+  "name": "cc-sessions",
+  "owner": { "name": "hachemi-abdeldjalil" },
+  "plugins": [{ "name": "cc-sessions", "source": "./" }]
+}

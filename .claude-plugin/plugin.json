@@ -1,0 +1,6 @@
+{
+  "name": "cc-sessions",
+  "version": "0.4.0",
+  "description": "A Sessions pane: your Claude Code projects, their recent sessions, and which are waiting on you, live.",
+  "types": "./types/index.d.ts"
+}
